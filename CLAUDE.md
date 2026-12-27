@@ -78,6 +78,34 @@ These hold the service together; a change that breaks one is a vulnerability, no
   read. A FastAPI dependency runs after the upload is already on disk.
 - Only `ConversionError` text goes back to the caller; other exception text is logged.
 
+## CI and releases
+
+Publishing an image and cutting a release are two different events. A push to `main` is never a
+release, and `latest` moves only when a version is released.
+
+| Workflow | Trigger | Does |
+| -------- | ------- | ---- |
+| `ci.yml` | PR, push to `main`, called by the release | `poe check`, unit tests with coverage, then builds the image and runs the integration tests against `compose.yml` |
+| `publish-edge.yml` | push to `main` that touches code | publishes `edge` and `sha-<short>` |
+| `release.yml` | `v*` tag, or dispatch with a version | checks the version, calls `ci.yml`, publishes `vX.Y.Z`, `vX.Y` and `latest`, creates the GitHub release |
+| `build-image.yml` | called by the two above | builds `linux/amd64` and `linux/arm64` on native runners, then joins them under the caller's tags |
+
+- **Cutting a release:** `uv version X.Y.Z`, set the same number in `app/main.py`
+  (`tests/unit/test_version.py` fails if they differ), move `[Unreleased]` in `CHANGELOG.md` into
+  `## [X.Y.Z] - YYYY-MM-DD`, commit, push, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+  `gh workflow run release.yml -f version=X.Y.Z` does the same and creates the tag itself.
+- **`CHANGELOG.md` is the release notes.** `release.yml` fails in its first job when the version
+  has no section. Check with `.github/release-notes.sh X.Y.Z`. Add user-visible changes under
+  `[Unreleased]` as part of the change that makes them.
+- **`.github/version-parts.sh` decides which tags float.** A prerelease (`v0.4.0-rc.1`) publishes
+  only its exact tag. There is no bare `v0` tag while the major is 0.
+- **Image tags keep the leading `v`**, like the git tags. `vX.Y.Z` is never rebuilt:
+  `release.yml` refuses a version whose tag already sits on another commit.
+- Build options live in `build-image.yml` only. A called workflow shares its caller's ref, which
+  is why `ci.yml` puts the workflow name in its concurrency group.
+- Actions are referenced by version tag (`@v7`), not by commit hash.
+- Docs that must not drift: the image tags table in `README.md` and the intro of `CHANGELOG.md`.
+
 ## Environment variables
 
 | Variable | Default | Notes |

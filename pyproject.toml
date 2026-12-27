@@ -53,7 +53,7 @@ catalog-dev = """
         calibre-debug -e /app/scripts/calibre_introspect.py ./data/catalog.json
 """
 
-# Aggregate static checks — used by the Lint CI workflow and handy locally.
+# Aggregate static checks — used by the CI workflow and handy locally.
 [tool.poe.tasks.check]
 help = "Run lint, format check, and typecheck"
 sequence = ["lint", "format-check", "typecheck"]

@@ -5,9 +5,9 @@
 **Calibre's `ebook-convert` as an HTTP API.**<br>
 Upload a file, get the converted ebook back.
 
-[![Release](https://img.shields.io/github/v/tag/lncrawl/ebook-convert-api?label=release&sort=semver)](https://github.com/lncrawl/ebook-convert-api/tags)
-[![Lint](https://github.com/lncrawl/ebook-convert-api/actions/workflows/lint.yml/badge.svg)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/lint.yml)
-[![Docker build](https://github.com/lncrawl/ebook-convert-api/actions/workflows/docker-build.yml/badge.svg)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/docker-build.yml)
+[![Release](https://img.shields.io/github/v/release/lncrawl/ebook-convert-api?label=release&sort=semver)](https://github.com/lncrawl/ebook-convert-api/releases)
+[![CI](https://github.com/lncrawl/ebook-convert-api/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/ci.yml)
+[![Publish edge](https://github.com/lncrawl/ebook-convert-api/actions/workflows/publish-edge.yml/badge.svg)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/publish-edge.yml)
 [![codecov](https://codecov.io/gh/lncrawl/ebook-convert-api/graph/badge.svg?token=GE91YGCUUU)](https://codecov.io/gh/lncrawl/ebook-convert-api)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
@@ -99,12 +99,15 @@ services:
 
 <br>
 
-| Tag            | Points at                                    |
-| -------------- | -------------------------------------------- |
-| `vX.Y.Z`       | A release. Use this in production.           |
-| `latest`       | The newest build of `main` or of a release.  |
-| `main`         | The newest build of the `main` branch.       |
-| _commit SHA_   | One exact build.                             |
+| Tag           | Points at                                                                    |
+| ------------- | ---------------------------------------------------------------------------- |
+| `vX.Y.Z`      | One release. It never moves, so use this in production.                      |
+| `vX.Y`        | The newest patch release of that line. Published from the release after `v0.3.0`. |
+| `latest`      | The newest release.                                                          |
+| `edge`        | The newest build of the `main` branch. Not a release, and it may be broken.  |
+| `sha-<short>` | The build of one commit on `main`.                                           |
+
+What changed in each release is in the [changelog](CHANGELOG.md).
 
 </details>
 
@@ -480,6 +483,30 @@ uv add <package>      # add a dependency
 uv lock               # refresh the lockfile after editing pyproject.toml
 uv lock --upgrade     # upgrade everything
 ```
+
+</details>
+
+<details>
+<summary><b>Releasing</b></summary>
+
+<br>
+
+A push to `main` runs the checks and publishes the `edge` image. A release is a separate,
+deliberate step:
+
+1. Set the new version: `uv version X.Y.Z`, and the same number in `app/main.py`.
+2. In [`CHANGELOG.md`](CHANGELOG.md), move what is under `[Unreleased]` into a new
+   `## [X.Y.Z] - YYYY-MM-DD` section.
+3. Commit and push, then tag that commit:
+
+   ```sh
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+The Release workflow refuses a tag that does not match `pyproject.toml` or has no changelog
+section. It then runs every test, publishes the `vX.Y.Z`, `vX.Y` and `latest` images, and creates
+the GitHub release with that section as its notes.
 
 </details>
 

@@ -1,0 +1,121 @@
+name: CI
+
+# Everything that has to pass before code is trusted: static checks, unit tests,
+# and the integration tests against the image as it is really built. The release
+# calls this same workflow on the commit it is about to publish.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      skip-coverage-upload:
+        description: Leave Codecov alone. A release run reports nothing new.
+        required: false
+        type: boolean
+        default: false
+
+# A newer push to the same ref makes an in-flight run pointless. The workflow
+# name is part of the group because a called workflow shares its caller's ref:
+# without it, a push to main would cancel the tests of a release in progress.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.14'
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint, format and type checks
+        run: uv run poe check
+
+      - name: Unit tests with coverage
+        run: uv run poe cov --cov-report="markdown-append:$GITHUB_STEP_SUMMARY"
+
+      # On a pull request from a fork the token is empty and Codecov falls back
+      # to its tokenless upload, so a missing report never fails the run.
+      - name: Upload coverage to Codecov
+        if: ${{ !inputs.skip-coverage-upload }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          slug: ${{ github.repository }}
+          files: coverage.xml
+          fail_ci_if_error: false
+
+  image:
+    name: Image and integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.14'
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Built here and not by Compose so the Calibre layers come from the cache
+      # the published builds keep warm. The tag is the image name compose.yml
+      # uses, so the next step starts exactly this build. Read-only on purpose:
+      # every pull request writing its own copy of the cache would evict the
+      # one main relies on.
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: app
+          load: true
+          tags: ebook-convert-api:latest
+          cache-from: type=gha,scope=linux/amd64
+
+      # compose.yml, so the tests run against the hardened settings it ships:
+      # no capabilities, no privilege escalation, memory and process limits.
+      - name: Start the service
+        run: docker compose up -d --no-build
+
+      # The integration tests skip themselves when the server cannot be
+      # reached, so this step is what turns "did not start" into a failure.
+      - name: Wait for the service
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/ready >/dev/null 2>&1; then
+              echo "The service is ready."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The service did not become ready in time."
+          exit 1
+
+      - name: Integration tests
+        env:
+          API_BASE_URL: http://localhost:8000
+        run: uv run poe test-int
+
+      - name: Service logs
+        if: failure()
+        run: docker compose logs
