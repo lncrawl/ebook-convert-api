@@ -6,6 +6,8 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
 ### Fixed
 
 - **`docker compose up` works again with the `compose.yml` in this repository.** In 0.3.0 Compose refused the file, because the process limit was set in a place it does not accept next to the memory and CPU limits. The published image was not affected.
@@ -75,7 +77,8 @@ First release.
 - Limits on concurrent conversions, conversion time and upload size.
 - A Docker image for `linux/amd64` and `linux/arm64` that ships the official Calibre build and runs as a non-root user.
 
-[Unreleased]: https://github.com/lncrawl/ebook-convert-api/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/lncrawl/ebook-convert-api/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/lncrawl/ebook-convert-api/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lncrawl/ebook-convert-api/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lncrawl/ebook-convert-api/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/lncrawl/ebook-convert-api/compare/v0.1.0...v0.1.1

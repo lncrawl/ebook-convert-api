@@ -102,7 +102,7 @@ services:
 | Tag           | Points at                                                                    |
 | ------------- | ---------------------------------------------------------------------------- |
 | `vX.Y.Z`      | One release. It never moves, so use this in production.                      |
-| `vX.Y`        | The newest patch release of that line. Published from the release after `v0.3.0`. |
+| `vX.Y`        | The newest patch release of that line. Published from `v0.3.1` on.           |
 | `latest`      | The newest release.                                                          |
 | `edge`        | The newest build of the `main` branch. Not a release, and it may be broken.  |
 | `sha-<short>` | The build of one commit on `main`.                                           |
