@@ -1,80 +1,247 @@
+<div align="center">
+
 # ebook-convert-api
 
-[![codecov](https://codecov.io/gh/lncrawl/ebook-convert-api/graph/badge.svg?token=GE91YGCUUU)](https://codecov.io/gh/lncrawl/ebook-convert-api)
+**Calibre's `ebook-convert` as an HTTP API.**<br>
+Upload a file, get the converted ebook back.
+
+[![Release](https://img.shields.io/github/v/tag/lncrawl/ebook-convert-api?label=release&sort=semver)](https://github.com/lncrawl/ebook-convert-api/tags)
 [![Lint](https://github.com/lncrawl/ebook-convert-api/actions/workflows/lint.yml/badge.svg)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/lint.yml)
 [![Docker build](https://github.com/lncrawl/ebook-convert-api/actions/workflows/docker-build.yml/badge.svg)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/docker-build.yml)
-[![Dependabot Updates](https://github.com/lncrawl/ebook-convert-api/actions/workflows/dependabot/dependabot-updates/badge.svg)](https://github.com/lncrawl/ebook-convert-api/actions/workflows/dependabot/dependabot-updates)
+[![codecov](https://codecov.io/gh/lncrawl/ebook-convert-api/graph/badge.svg?token=GE91YGCUUU)](https://codecov.io/gh/lncrawl/ebook-convert-api)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
-A minimal Docker HTTP API that wraps [Calibre's `ebook-convert`](https://manual.calibre-ebook.com/generated/en/ebook-convert.html) pipeline. Upload a file, get the converted ebook back. Uses the official Calibre Linux binary — no source build required.
+[Quick start](#quick-start) |
+[Web UI](#web-ui) |
+[Examples](#examples) |
+[API](#api-reference) |
+[Options](#conversion-options) |
+[Configuration](#configuration) |
+[Security](#security) |
+[Development](#development)
+
+<br>
+
+<a href="#web-ui"><img src="docs/web-ui.png" width="900" alt="The built-in web UI: an EPUB chosen for conversion to PDF, a few options set, and the matching cURL request ready to copy"></a>
+
+</div>
+
+---
+
+A small Docker service that wraps
+[Calibre's `ebook-convert`](https://manual.calibre-ebook.com/generated/en/ebook-convert.html)
+pipeline. The image ships the official Calibre binary, so there is nothing to install or build:
+run the container, send a file, receive the result.
+
+## Highlights
+
+- **44 input and 20 output formats.** EPUB, MOBI, AZW3, PDF, DOCX, FB2, comic archives and more.
+- **Every Calibre option, typed.** Each conversion option is its own form field with a type, a
+  default and help text, so mistakes are caught before Calibre runs.
+- **Web UI and interactive docs included.** Try a conversion in the browser and copy the matching
+  request as cURL, Python, JavaScript or Go.
+- **Bounded by default.** Every conversion has a time, size and disk limit and is killed when it
+  passes one. A shared token is one environment variable away.
+- **One container.** Runs as a non-root user on `linux/amd64` and `linux/arm64`.
 
 ## Quick start
 
+**1. Run the service**
+
 ```sh
-docker run -p 8000:8000 --cpus=2 --memory=3g ghcr.io/lncrawl/ebook-convert-api:latest
+docker run -p 127.0.0.1:8000:8000 --cpus=2 --memory=3g \
+  --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/lncrawl/ebook-convert-api:latest
 ```
 
-Convert an EPUB to MOBI:
+**2. Convert a book**
 
 ```sh
-curl -s \
-  -F "file=@book.epub" \
-  -F "output_format=mobi" \
-  http://localhost:8000/convert \
-  --output book.mobi
+curl -F "file=@book.epub" -F "output_format=mobi" \
+  http://localhost:8000/convert --output book.mobi
 ```
 
-With conversion options (each option is its own form field):
+**3. Or use the browser:** open <http://localhost:8000>.
+
+> [!IMPORTANT]
+> The command above publishes the service on your own machine only. Read [Security](#security)
+> before making it reachable from anywhere else.
+
+<details>
+<summary><b>Docker Compose</b></summary>
+
+<br>
+
+```yaml
+services:
+  ebook-convert:
+    image: ghcr.io/lncrawl/ebook-convert-api:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      MAX_CONCURRENT_JOBS: "2"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 3g
+```
+
+</details>
+
+<details>
+<summary><b>Image tags</b></summary>
+
+<br>
+
+| Tag            | Points at                                    |
+| -------------- | -------------------------------------------- |
+| `vX.Y.Z`       | A release. Use this in production.           |
+| `latest`       | The newest build of `main` or of a release.  |
+| `main`         | The newest build of the `main` branch.       |
+| _commit SHA_   | One exact build.                             |
+
+</details>
+
+## Web UI
+
+The service comes with two pages:
+
+| Page    | What it is for                                                                             |
+| ------- | ------------------------------------------------------------------------------------------ |
+| `/`     | Pick a file and a target format, set options from a searchable list, convert and download. |
+| `/docs` | Interactive API reference (Swagger) with every option as a typed field.                    |
+
+The page at `/` also writes the request you built as a cURL, Python, JavaScript or Go snippet, so
+you can move from trying a conversion to scripting it in one copy.
+
+## Examples
+
+**With conversion options.** Each option is its own form field:
 
 ```sh
-curl -s \
+curl \
   -F "file=@book.epub" \
   -F "output_format=epub" \
   -F "base_font_size=12" \
   -F "margin_top=36" \
   -F "embed_all_fonts=true" \
-  http://localhost:8000/convert \
-  --output book-restyled.epub
+  http://localhost:8000/convert --output book-restyled.epub
 ```
 
-## API
+**With a cover.** Options that take a file are sent as uploads:
+
+```sh
+curl \
+  -F "file=@book.epub" \
+  -F "output_format=epub" \
+  -F "cover=@cover.jpg" \
+  http://localhost:8000/convert --output book.epub
+```
+
+**With a token**, when the server sets `API_TOKEN`:
+
+```sh
+curl -H "Authorization: Bearer $API_TOKEN" \
+  -F "file=@book.epub" -F "output_format=pdf" \
+  http://localhost:8000/convert --output book.pdf
+```
+
+<details>
+<summary><b>Python</b></summary>
+
+<br>
+
+```python
+import requests
+
+with open("book.epub", "rb") as book:
+    resp = requests.post(
+        "http://localhost:8000/convert",
+        files={"file": book},
+        data={"output_format": "mobi", "base_font_size": "12"},
+    )
+
+resp.raise_for_status()
+with open("book.mobi", "wb") as out:
+    out.write(resp.content)
+```
+
+</details>
+
+## API reference
+
+| Method | Path                                  | Purpose                                         |
+| ------ | ------------------------------------- | ----------------------------------------------- |
+| `POST` | `/convert`                            | Convert a file.                                 |
+| `GET`  | `/formats`                            | List the supported input and output formats.    |
+| `GET`  | `/formats/{in_fmt}/{out_fmt}/options` | List the options valid for one conversion.      |
+| `GET`  | `/health`                             | Service status and Calibre version.             |
+| `GET`  | `/ready`                              | Readiness probe for Docker and Kubernetes.      |
 
 ### `POST /convert`
 
-Converts a file. Blocks until done, then streams the result and cleans up.
+Converts a file. The request blocks until the conversion is done, then the result is streamed
+back and the server's copy is removed.
 
-**Request** — `multipart/form-data`:
+**Request:** `multipart/form-data`
 
 | Field           | Type   | Required | Description                                                                         |
 | --------------- | ------ | -------- | ----------------------------------------------------------------------------------- |
-| `file`          | upload | yes      | Input ebook. Format detected from filename extension.                               |
+| `file`          | upload | yes      | Input ebook. The format is detected from the filename extension.                    |
 | `output_format` | enum   | yes      | Target format: `epub`, `mobi`, `azw3`, `pdf`, ...                                   |
-| _option fields_ | varies | no       | One typed field per Calibre option — see [Conversion options](#conversion-options). |
+| _option fields_ | varies | no       | One typed field per Calibre option. See [Conversion options](#conversion-options).  |
 
-**Response** — binary file with `Content-Disposition: attachment`.
+**Response:** the converted file, with `Content-Disposition: attachment`. The `oeb` format is a
+folder of files, so it is returned as a ZIP.
 
-| Status | Meaning                                                  |
-| ------ | -------------------------------------------------------- |
-| `200`  | Converted file                                           |
-| `400`  | Conversion failed — body contains Calibre error detail   |
-| `413`  | Upload exceeds `MAX_UPLOAD_MB`                           |
-| `422`  | Invalid `output_format` or an option with the wrong type |
-| `503`  | All workers busy — retry after a moment                  |
-| `504`  | Conversion timed out                                     |
+| Status | Meaning                                                           |
+| ------ | ----------------------------------------------------------------- |
+| `200`  | Converted file.                                                   |
+| `400`  | Conversion failed. The body carries Calibre's error message.      |
+| `401`  | Missing or wrong token (only when `API_TOKEN` is set).            |
+| `403`  | Browser request from a site not listed in `CORS_ORIGINS`.         |
+| `413`  | Request is larger than `MAX_UPLOAD_MB`.                           |
+| `422`  | Invalid `output_format`, or an option with a bad value.           |
+| `503`  | All workers are busy. Retry after a moment.                       |
+| `504`  | Conversion timed out and was killed.                              |
 
 ### `GET /formats`
 
-Returns the full list of supported input and output formats.
+Returns the supported input and output formats.
 
 ```json
 {
-  "input_formats": ["azw", "epub", "fb2", "mobi", "pdf", ...],
-  "output_formats": ["azw3", "epub", "mobi", "pdf", ...]
+  "input_formats": ["azw", "epub", "fb2", "mobi", "pdf", "..."],
+  "output_formats": ["azw3", "epub", "mobi", "pdf", "..."]
 }
 ```
 
+<details>
+<summary><b>Full list for Calibre 9.9.0</b></summary>
+
+<br>
+
+**Input (44):** `azw` `azw3` `azw4` `cb7` `cbc` `cbr` `cbz` `chm` `djv` `djvu` `docm` `docx`
+`epub` `fb2` `fbz` `htm` `html` `htmlz` `kepub` `lit` `lrf` `markdown` `md` `mobi` `odt` `pdb`
+`pdf` `pml` `pmlz` `pobi` `prc` `rb` `rtf` `shtm` `shtml` `snb` `tcr` `text` `textile` `txt`
+`txtz` `updb` `xhtm` `xhtml`
+
+**Output (20):** `azw3` `docx` `epub` `fb2` `htmlz` `kepub` `lit` `lrf` `mobi` `oeb` `pdb` `pdf`
+`pmlz` `rb` `rtf` `snb` `tcr` `txt` `txtz` `zip`
+
+</details>
+
 ### `GET /formats/{in_fmt}/{out_fmt}/options`
 
-Returns every Calibre option valid for that conversion, grouped by category (pre-generated at image build time) — useful for building UIs or discovering option names. Each group has a `group` label and a list of option metadata (`name`, `cli_flag`, `help`, `type`, `default`, `choices`). The `type` is one of `str`, `int`, `float`, `bool`, `choice`, or `file` (an upload — see [Conversion options](#conversion-options)). The groups are: `Input` (input-format options), the shared categories (`Look & Feel`, `Structure Detection`, `Table of Contents`, `Heuristic Processing`, `Search & Replace`, `Metadata`, `General`), and `Output` (output-format options). Server-only options (see the security note) are never included.
+Returns every option valid for that conversion, grouped by category. Use it to build a UI or to
+look up option names, types, defaults and allowed values. Responds `404` if either format is not
+supported.
 
 ```json
 [
@@ -94,7 +261,12 @@ Returns every Calibre option valid for that conversion, grouped by category (pre
 ]
 ```
 
-Responds `404` if either format is not supported.
+| Field   | Values                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------ |
+| `group` | `Input`, `Look & Feel`, `Structure Detection`, `Table of Contents`, `Heuristic Processing`, `Search & Replace`, `Metadata`, `General`, `Output` |
+| `type`  | `str`, `int`, `float`, `bool`, `choice`, or `file` (an upload, see [File options](#file-options)) |
+
+Options that are [not available](#not-available) are never included.
 
 ### `GET /health`
 
@@ -108,135 +280,209 @@ Responds `404` if either format is not supported.
 
 ### `GET /ready`
 
-Lightweight readiness probe used by Docker and Kubernetes health checks.
-
----
+Lightweight readiness probe. Returns `{"status": "ready"}`.
 
 ## Conversion options
 
-Every Calibre conversion option is exposed as its own **typed** form field on `POST /convert`,
-so the interactive docs at `/docs` render number/boolean inputs, enum dropdowns, and per-option
-help. All option fields are optional — omit a field and Calibre's own default applies.
+Every Calibre conversion option is its own **typed** form field on `POST /convert`. All of them
+are optional: leave a field out and Calibre's own default applies.
 
-```sh
-curl -s \
-  -F "file=@book.epub" \
-  -F "output_format=epub" \
-  -F "base_font_size=12" \
-  -F "embed_all_fonts=true" \
-  -F "epub_version=3" \
-  http://localhost:8000/convert \
-  --output book.epub
-```
+The form lists the options of all formats together. Only those valid for the chosen input and
+output pair are applied, and any others you send are ignored. To see the exact set for a pair,
+call [`GET /formats/{in_fmt}/{out_fmt}/options`](#get-formatsin_fmtout_fmtoptions).
 
-The form advertises the **union** of options across all formats. Only the options valid for the
-chosen `input → output` pair are applied; any others you send are ignored. To discover the exact
-set, types, defaults, and allowed `choices` for a given pair, call
-[`GET /formats/{in}/{out}/options`](#get-formatsin_fmtout_fmtoptions).
+### File options
 
-### File-path options
+A few options take a **file** rather than a value. Send them as extra file fields. The server
+keeps the upload for the length of the job and gives Calibre its path.
 
-A few Calibre options take a **file** rather than a scalar value (`type: "file"` in the options
-metadata): `cover`, `search_replace`, `transform_css_rules`, `transform_html_rules`, and
-`read_metadata_from_opf`. Send these as additional file fields — the server stores the upload for
-the job and passes its path to Calibre. A raw server-side path is never accepted (sending one as a
-text value yields `422`).
+| Option                                             | Applies to       | Upload                                                |
+| -------------------------------------------------- | ---------------- | ----------------------------------------------------- |
+| `cover`                                            | every conversion | The cover image.                                      |
+| `search_replace`                                   | every conversion | Text file of alternating regex and replacement lines. |
+| `transform_css_rules`, `transform_html_rules`      | every conversion | Rules file, as exported by the Calibre GUI.           |
+| `template_css`, `template_html`, `template_html_index` | `zip` output  | Templates for the HTML output.                        |
 
-```sh
-curl -s \
-  -F "file=@book.epub" \
-  -F "output_format=epub" \
-  -F "cover=@cover.jpg" \
-  http://localhost:8000/convert \
-  --output book.epub
-```
+A path on the server is never accepted for these. Sending one as text returns `422`.
 
-> **Security:** Server-only flags are never exposed and are ignored if sent: the unsafe
-> output-directory flags `--debug-pipeline` and `--extract-to`, and Calibre's Debug group
-> (`--verbose`). The file-path options above are the only way to reference a file, and only via
-> upload — the server never reads an arbitrary host path.
+> [!NOTE]
+> `extra_css` stays a text field. Calibre reads that flag as "CSS, or the path of a CSS file",
+> so the server writes your text to a file of its own and passes that. Whatever you send is only
+> ever used as CSS.
 
----
+### Not available
+
+Some of what `ebook-convert` can do is switched off, because a caller must never be able to make
+the server run code, or read or write its own files.
+
+| Switched off                                 | Reason                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------- |
+| Input formats `recipe`, `downloaded_recipe`  | A recipe is a Python program that Calibre runs.                     |
+| Input format `opf`                           | It lists other files by path, which an upload cannot bring along.   |
+| `--debug-pipeline`, `--extract-to`           | They write to a directory on the server.                            |
+| `--allow-local-files-outside-root`           | It lets an HTML input pull in any file on the server.               |
+| `--read-metadata-from-opf`                   | An OPF names other files by path. Use the metadata options instead. |
+| `--verbose`                                  | Server-side diagnostics, of no use through an API.                  |
+
+`markdown_extensions` is available, but takes only plain built-in extension names such as
+`footnotes, tables`.
+
+None of these are listed by the API. If sent, they are ignored or refused with `400` or `422`.
 
 ## Configuration
 
-Environment variables (all optional):
+All settings are environment variables, and all are optional.
 
-| Variable                     | Default | Description                                        |
-| ---------------------------- | ------- | -------------------------------------------------- |
-| `MAX_CONCURRENT_JOBS`        | `2`     | Worker count (`ProcessPoolExecutor` size).         |
-| `CONVERSION_TIMEOUT_SECONDS` | `300`   | Per-job timeout. `504` returned on breach.         |
-| `MAX_UPLOAD_MB`              | `100`   | Upload size limit. `413` returned on breach.       |
-| `USE_AUTH`                   | `false` | Enable auth middleware stub (not yet implemented). |
+| Variable                     | Default | Description                                                                         |
+| ---------------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `MAX_CONCURRENT_JOBS`        | `2`     | Number of conversions that run at once.                                             |
+| `CONVERSION_TIMEOUT_SECONDS` | `300`   | Time limit for one conversion. It is killed and `504` is returned.                  |
+| `MAX_UPLOAD_MB`              | `100`   | Size limit for one whole request: the input file plus any option uploads.           |
+| `MAX_WORKSPACE_MB`           | `2048`  | Disk one conversion may use. It is killed and `400` is returned.                    |
+| `API_TOKEN`                  | _unset_ | Shared secret. When set, the API requires `Authorization: Bearer <token>`.          |
+| `CORS_ORIGINS`               | _unset_ | Comma-separated origins allowed to call the API from a browser. `*` allows any.     |
 
-### Concurrency
+> [!TIP]
+> **Sizing.** `MAX_CONCURRENT_JOBS` is the number of worker processes. Match it to the CPUs you
+> give the container and to the memory a conversion needs. PDF output is the heaviest, at roughly
+> 350 to 550 MB per job, so `--cpus=4 --memory=3g` comfortably runs `MAX_CONCURRENT_JOBS=4`.
 
-`MAX_CONCURRENT_JOBS` sets the number of worker processes directly. Size it to the
-container's CPU allocation and the memory each `ebook-convert` job needs (the PDF path,
-via headless QtWebEngine, is the heaviest at ~350–550 MB per job). For example
-`docker run --cpus=4 --memory=3g` comfortably runs `MAX_CONCURRENT_JOBS=4`.
+`USE_AUTH=true` from older versions is still read. The service refuses to start with it unless
+`API_TOKEN` is also set, so authentication can no longer be on in name only.
 
----
+## Security
 
-## Building
+> [!WARNING]
+> The service converts documents from whoever can reach it, using Calibre, a large program that
+> was not written to face untrusted input. Treat reaching the port as permission to run
+> conversions, and there is no authentication unless you set `API_TOKEN`.
 
-Install [`uv`](https://docs.astral.sh/uv/) and [`poethepoet`](https://github.com/nat-n/poethepoet), then:
+### Limit who can reach it
 
-```sh
-uv sync
-```
+Pick one:
 
-The `poe` task runner wraps all common workflows:
+- **Keep it private.** Publish the port on `127.0.0.1` only, as the examples here do. Inside a
+  Compose stack, do not publish it at all and let the other services use `http://<service>:8000`.
+- **Require a token.** Set `API_TOKEN` and send it with every request:
 
-```sh
-# Run production container (builds the image; the option catalog is generated during that build)
-poe up
+  ```sh
+  docker run -p 8000:8000 -e API_TOKEN="$(openssl rand -hex 32)" \
+    ghcr.io/lncrawl/ebook-convert-api:latest
+  ```
 
-# Run dev container (live-reloads on local file changes via bind-mount)
-poe dev
-poe dev-exec          # open a shell in the running dev container
+With a token set, everything needs it except:
 
-# Lint / format / typecheck
-poe check
+| Open path           | Why                                                              |
+| ------------------- | ---------------------------------------------------------------- |
+| `/ready`, `/health` | So health probes keep working.                                   |
+| `/`                 | The page asks for the token and sends it from the browser.       |
+| `/docs`             | The API reference. Use its Authorize button to try requests.     |
 
-# Tests (integration tests hit a live server at API_BASE_URL, default http://localhost:8000;
-# the whole session is skipped if it's unreachable — so run `poe dev`/`poe up` first)
-poe test
+The token is checked before any of the upload is read. It travels in a header, so put TLS in
+front of the service if requests cross a network you do not control.
 
-# Regenerate the option catalog (data/catalog.json)
-poe catalog           # uses local Calibre
-poe catalog-dev       # uses the dev image's pinned Calibre (run while/after `poe dev`)
+### Browsers
 
-# Dependency management
-uv add <pkg>          # add a dependency
-uv lock --upgrade     # upgrade all deps, regenerate uv.lock
-```
+No other site may call the API from a browser unless its origin is listed in `CORS_ORIGINS`.
+Cross-site form posts are refused as well, so a web page cannot use a visitor's browser to reach
+a converter running on their machine or network.
 
----
+### What the service enforces
+
+- The request size limit applies before the upload is stored, and counts the whole request.
+- A conversion runs in its own process group, with its home, scratch space and log inside the
+  job's temporary directory. When it passes `CONVERSION_TIMEOUT_SECONDS` or `MAX_WORKSPACE_MB` it
+  is killed together with any helper it started, and the directory is removed.
+- No more jobs than `MAX_CONCURRENT_JOBS` hold files on disk at once.
+- The format and option restrictions listed under [Not available](#not-available).
+- A failed conversion returns the last 8 KB of Calibre's message, without server paths. Any other
+  error is logged and answered with a generic `500`.
+
+### What only the deployment can do
+
+PDF output renders the document in Calibre's bundled browser engine, which cannot use its own
+sandbox inside an ordinary container, and Calibre's format parsers are a large attack surface.
+The image runs as a non-root user that cannot modify the application, but the container is the
+real boundary:
+
+- Drop capabilities and privilege escalation, and set memory, CPU and process limits:
+  `--cap-drop ALL --security-opt no-new-privileges`.
+- Give it a network of its own, with no route to databases or other internal services, and no
+  outbound access if you can (`internal: true` in Compose).
+- Do not mount anything into it.
+
+Calibre is pinned in the `Dockerfile` as `CALIBRE_VERSION`. Bump it deliberately to pick up
+Calibre's own fixes, and regenerate the option catalog when you do.
 
 ## Development
 
-The app always runs inside Docker. `poe dev` bind-mounts `./app` into the container and starts uvicorn with `--reload`, so local edits trigger an automatic server restart without rebuilding the image.
+The service always runs inside Docker. You need Docker, [`uv`](https://docs.astral.sh/uv/) and
+[`poethepoet`](https://github.com/nat-n/poethepoet).
 
 ```sh
-poe dev
-# edit any file under app/ → server reloads automatically
+uv sync      # install the tooling
+poe dev      # start the dev container on http://localhost:8000
 ```
 
-Add a dependency:
+`poe dev` mounts `./app` into the container and reloads the server on every edit, so there is no
+need to rebuild the image while you work.
+
+| Command           | What it does                                                               |
+| ----------------- | -------------------------------------------------------------------------- |
+| `poe dev`         | Run the dev container with live reload.                                    |
+| `poe dev-exec`    | Open a shell in the running dev container.                                 |
+| `poe up`          | Build and run the production image.                                        |
+| `poe check`       | Lint, format check and type check.                                         |
+| `poe fix`         | Fix lint issues and format in place.                                       |
+| `poe test-unit`   | Unit tests. No server or Calibre needed.                                   |
+| `poe test-int`    | Integration tests against a running server (start `poe dev` or `poe up`).  |
+| `poe test`        | Both.                                                                      |
+| `poe catalog-dev` | Regenerate `data/catalog.json` from the dev image's Calibre.               |
+| `poe catalog`     | The same, from a Calibre installed on your machine.                        |
+
+Integration tests use the server at `API_BASE_URL` (default `http://localhost:8000`) and are
+skipped when it cannot be reached.
+
+<details>
+<summary><b>How it works</b></summary>
+
+<br>
+
+When the image is built, a script run inside Calibre writes every input format, output format
+and conversion option to `data/catalog.json`. The service builds its `/convert` form, its
+documentation and its validation from that file, which is why each option arrives typed.
+
+A request takes a worker slot, stores its upload in a temporary directory of its own, and runs
+`ebook-convert` there in a separate process. The result is streamed back and the directory is
+removed.
+
+```text
+app/
+  api/          HTTP endpoints: convert, formats, health, web UI
+  core/         option catalog, option policy, the ebook-convert runner
+  middleware/   token check, request size limit, cross-site guard
+  static/       web UI script and styles
+  templates/    web UI page
+scripts/        catalog generator, run inside Calibre
+data/           generated option catalog
+tests/          unit and integration tests
+```
+
+</details>
+
+<details>
+<summary><b>Dependencies</b></summary>
+
+<br>
 
 ```sh
-uv add <package>
+uv add <package>      # add a dependency
+uv lock               # refresh the lockfile after editing pyproject.toml
+uv lock --upgrade     # upgrade everything
 ```
 
-Regenerate the lockfile after manual `pyproject.toml` edits:
-
-```sh
-uv lock
-```
-
----
+</details>
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE).
+[Apache 2.0](LICENSE)
