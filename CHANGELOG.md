@@ -6,6 +6,10 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+### Fixed
+
+- **`docker compose up` works again with the `compose.yml` in this repository.** In 0.3.0 Compose refused the file, because the process limit was set in a place it does not accept next to the memory and CPU limits. The published image was not affected.
+
 ### Changed
 
 - **`latest` is now the newest release.** It used to move with every push to `main`. That build is published as `edge` now, together with a `sha-<short>` tag for the exact commit.

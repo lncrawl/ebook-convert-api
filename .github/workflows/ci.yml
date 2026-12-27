@@ -75,6 +75,13 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      # In seconds, before the build. The dev file is not started below, so
+      # this is the only place a mistake in it would show.
+      - name: Check the Compose files
+        run: |
+          docker compose -f compose.yml config --quiet
+          docker compose -f compose.dev.yml config --quiet
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 

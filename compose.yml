@@ -19,12 +19,14 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 2048
     deploy:
       resources:
         limits:
           cpus: "4"
           memory: 3g
+          # Here and not as `pids_limit`: Compose refuses a file that sets that
+          # key next to a `limits` block which does not repeat it.
+          pids: 2048
     healthcheck:
       test:
         [
