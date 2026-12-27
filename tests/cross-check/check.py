@@ -32,8 +32,10 @@ EPUB_TEST = REPO_ROOT / "epub-test" / "book.epub"
 # Output formats used when testing each input fixture.
 # Formats skipped during cross-format testing (beyond the generator's SKIPPED set).
 _TEST_SKIP = {
+    # Refused by the API (see BLOCKED_INPUT_FORMATS in app/core/options_builder.py).
     "recipe",
     "downloaded_recipe",
+    "opf",
 }
 
 if not CATALOG.exists():

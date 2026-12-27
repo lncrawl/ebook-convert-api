@@ -31,6 +31,29 @@ let snippets = EMPTY_SNIPPETS();
 
 const ORIGIN = window.location.origin;
 
+// When the server requires a token, ask for it here and send it with every
+// API call. It is kept in sessionStorage, so it goes away with the tab.
+const AUTH_REQUIRED = !!BOOTSTRAP.auth_required;
+const TOKEN_KEY = "ebook-convert-api-token";
+const TOKEN_PLACEHOLDER = "YOUR_API_TOKEN";
+const tokenInput = $("#token");
+if (AUTH_REQUIRED) {
+  $("#token-field").classList.remove("hidden");
+  tokenInput.value = sessionStorage.getItem(TOKEN_KEY) || "";
+}
+
+function authHeaders() {
+  const token = tokenInput.value.trim();
+  return AUTH_REQUIRED && token ? { Authorization: "Bearer " + token } : {};
+}
+
+function emptyNote(text) {
+  const p = document.createElement("p");
+  p.className = "empty";
+  p.textContent = text;
+  return p;
+}
+
 function setStatus(msg, kind, busy) {
   statusEl.className = kind || "";
   statusEl.textContent = "";
@@ -145,7 +168,12 @@ function fieldFor(opt) {
  */
 function renderHelp(text) {
   const esc = (s) => {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   };
   const inline = (s) => {
     return esc(s)
@@ -203,12 +231,15 @@ async function renderOptions() {
     '<p class="empty"><span class="spinner"></span> Loading options...</p>';
   let groups;
   try {
-    const res = await fetch(`/formats/${inFmt}/${outFmt}/options`);
+    const res = await fetch(
+      `/formats/${encodeURIComponent(inFmt)}/${encodeURIComponent(outFmt)}/options`,
+      { headers: authHeaders() },
+    );
     if (!res.ok)
       throw new Error((await res.json()).detail || "Failed to load options");
     groups = await res.json();
   } catch (e) {
-    optionsBox.innerHTML = `<p class="empty">${e.message}</p>`;
+    optionsBox.replaceChildren(emptyNote(e.message));
     updateCode();
     return;
   }
@@ -219,8 +250,13 @@ async function renderOptions() {
     details.className = "group";
 
     const summary = document.createElement("summary");
-    const dot = '<span class="set-dot" title="has set options"></span>';
-    summary.innerHTML = `${group.group}${dot}<span class="count">${group.options.length}</span>`;
+    const dot = document.createElement("span");
+    dot.className = "set-dot";
+    dot.title = "has set options";
+    const count = document.createElement("span");
+    count.className = "count";
+    count.textContent = group.options.length;
+    summary.append(group.group, dot, count);
     details.appendChild(summary);
 
     const body = document.createElement("div");
@@ -304,6 +340,8 @@ const q = (v) => JSON.stringify(String(v)); // safe double-quoted literal
 
 function genCurl(opts, out) {
   const lines = [`curl -X POST ${q(ORIGIN + "/convert")} \\`];
+  if (AUTH_REQUIRED)
+    lines.push(`  -H ${q("Authorization: Bearer " + TOKEN_PLACEHOLDER)} \\`);
   lines.push(`  -F ${q("file=@" + fileName())} \\`);
   lines.push(`  -F ${q("output_format=" + out)} \\`);
   // File-path options use curl's "@" syntax to attach the file.
@@ -329,6 +367,9 @@ function genPython(opts, out) {
     "",
     "resp = requests.post(",
     "    url,",
+    ...(AUTH_REQUIRED
+      ? [`    headers={"Authorization": ${q("Bearer " + TOKEN_PLACEHOLDER)}},`]
+      : []),
     "    files={",
     ...files,
     "    },",
@@ -362,6 +403,9 @@ function genJs(opts, out) {
     "",
     `const resp = await fetch(${q(ORIGIN + "/convert")}, {`,
     '  method: "POST",',
+    ...(AUTH_REQUIRED
+      ? [`  headers: { Authorization: ${q("Bearer " + TOKEN_PLACEHOLDER)} },`]
+      : []),
     "  body: form,",
     "});",
     "if (!resp.ok) throw new Error(await resp.text());",
@@ -417,7 +461,16 @@ function genGo(opts, out) {
     ...body,
     "	w.Close()",
     "",
-    `	resp, _ := http.Post(${q(ORIGIN + "/convert")}, w.FormDataContentType(), &buf)`,
+    ...(AUTH_REQUIRED
+      ? [
+          `	req, _ := http.NewRequest("POST", ${q(ORIGIN + "/convert")}, &buf)`,
+          '	req.Header.Set("Content-Type", w.FormDataContentType())',
+          `	req.Header.Set("Authorization", ${q("Bearer " + TOKEN_PLACEHOLDER)})`,
+          "	resp, _ := http.DefaultClient.Do(req)",
+        ]
+      : [
+          `	resp, _ := http.Post(${q(ORIGIN + "/convert")}, w.FormDataContentType(), &buf)`,
+        ]),
     "	defer resp.Body.Close()",
     "",
     `	dst, _ := os.Create(${q(outName())})`,
@@ -500,7 +553,11 @@ async function onSubmit(e) {
   submitBtn.disabled = true;
   setStatus("Converting...", "", true);
   try {
-    const res = await fetch("/convert", { method: "POST", body: fd });
+    const res = await fetch("/convert", {
+      method: "POST",
+      headers: authHeaders(),
+      body: fd,
+    });
     if (!res.ok) {
       let detail = res.statusText;
       try {
@@ -544,6 +601,10 @@ async function copyCode() {
 
 fileInput.addEventListener("change", detectInput);
 outputSel.addEventListener("change", renderOptions);
+tokenInput.addEventListener("change", () => {
+  sessionStorage.setItem(TOKEN_KEY, tokenInput.value.trim());
+  renderOptions();
+});
 filterInput.addEventListener("input", applyFilter);
 optionsBox.addEventListener("input", updateCode);
 optionsBox.addEventListener("change", updateCode);

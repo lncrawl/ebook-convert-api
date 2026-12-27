@@ -24,8 +24,15 @@ RUN apt-get install -yq --no-install-recommends \
     libglx0 \
     libasound2
 
+# The Calibre release is pinned: the option catalog, and with it the set of
+# options this service lets callers set, comes from the installed version. Bump
+# it on purpose, regenerate data/catalog.json (`poe catalog-dev`) and review any
+# new option before it ships (tests/unit/test_option_policy.py fails on one that
+# looks like it takes a path).
+ARG CALIBRE_VERSION=9.9.0
+
 RUN wget -nv -O- https://download.calibre-ebook.com/linux-installer.sh \
-    | sh /dev/stdin install_dir=/opt isolated=y
+    | sh /dev/stdin install_dir=/opt isolated=y version=${CALIBRE_VERSION}
 
 ENV PATH="/opt/calibre:${PATH}"
 
@@ -124,10 +131,11 @@ FROM runtime AS app
 COPY --from=builder /app/.venv ./.venv
 COPY app/ ./app/
 
-# Non-root user (UID 1001, GID 0 for OpenShift compatibility)
+# Non-root user (UID 1001, GID 0 for OpenShift compatibility). The code stays
+# owned by root and read-only to that user, so a conversion that goes wrong
+# cannot rewrite the service. Jobs write only under the temp dir.
 RUN useradd -r -u 1001 -g 0 -d /app app \
-    && chown -R 1001:0 /app \
-    && chmod -R g=u /app
+    && chmod -R a+rX,go-w /app
 
 USER 1001
 

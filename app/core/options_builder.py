@@ -1,16 +1,37 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..models.introspection import OptionMetadata
+from ..utils.errors import InvalidOptionError
 
-# These flags name an output *directory* on the worker; there is nothing for a
-# caller to upload, and an arbitrary path could be used to write files outside
-# the job's temp dir. Block them regardless of what the caller sends.
+# Input formats that are never accepted, whatever Calibre supports.
+# - recipe / downloaded_recipe: a recipe is a Python program that Calibre runs,
+#   and it downloads from the network.
+# - opf: a manifest of other files, named by path. A caller uploads one file, so
+#   anything an OPF points at would have to be a file on the server.
+BLOCKED_INPUT_FORMATS: frozenset[str] = frozenset(
+    {
+        "recipe",
+        "downloaded_recipe",
+        "opf",
+    }
+)
+
+# Flags that are blocked whatever the caller sends.
+# - debug_pipeline, extract_to: name an output directory on the worker, which
+#   could be used to write files outside the job's temp dir.
+# - allow_local_files_outside_root: turns off Calibre's own rule that an HTML
+#   input may only pull in files from its own folder.
+# - read_metadata_from_opf: takes an OPF, which in turn names other files (the
+#   cover) by path or URL. The metadata options cover the same need.
 _DENYLIST: frozenset[str] = frozenset(
     {
         "debug_pipeline",
         "extract_to",
+        "allow_local_files_outside_root",
+        "read_metadata_from_opf",
     }
 )
 
@@ -21,17 +42,46 @@ _DENYLIST: frozenset[str] = frozenset(
 FILE_OPTIONS: frozenset[str] = frozenset(
     {
         "cover",
-        "read_metadata_from_opf",
         "search_replace",
+        "template_css",
+        "template_html",
+        "template_html_index",
         "transform_css_rules",
         "transform_html_rules",
     }
 )
 
-# Options never surfaced to API users (Swagger form + web UI): the unsafe path
-# flags above, plus Calibre's Debug group (server-side diagnostics that do
-# nothing useful through the API).
+# These flags take *either* text or a path to a file holding that text, and
+# Calibre reads the file when the value happens to name one. The caller's text
+# is written to a file in the job's temp dir (with the suffix given here) and
+# that path is passed instead, so the value is only ever treated as content.
+TEXT_FILE_OPTIONS: dict[str, str] = {
+    "extra_css": ".css",
+}
+
+# Options never surfaced to API users (Swagger form + web UI): the unsafe flags
+# above, plus Calibre's Debug group (server-side diagnostics that do nothing
+# useful through the API).
 _HIDDEN_OPTIONS: frozenset[str] = _DENYLIST | frozenset({"verbose"})
+
+# Values that must match a pattern. Calibre loads each Markdown extension as a
+# Python module by name, and a dotted or colon name can reach any module, so
+# only the plain built-in extension names are let through.
+_VALUE_PATTERNS: dict[str, re.Pattern[str]] = {
+    "markdown_extensions": re.compile(r"\s*([a-z0-9_]+(\s*,\s*[a-z0-9_]+)*)?\s*"),
+}
+
+
+def validate_options(options: dict[str, Any]) -> None:
+    """Reject option values that are not safe to hand to Calibre."""
+    for name, value in options.items():
+        if "\x00" in str(value):
+            raise InvalidOptionError(f"Option {name!r} contains a NUL character.")
+        pattern = _VALUE_PATTERNS.get(name)
+        if pattern is not None and not pattern.fullmatch(str(value)):
+            raise InvalidOptionError(
+                f"Option {name!r} must be a comma-separated list of plain names."
+            )
 
 
 def _as_bool(value: Any) -> bool:

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 
+from ..config import settings
 from ..core import introspector
 
 router = APIRouter()
@@ -23,7 +24,7 @@ def _read_asset(name: str) -> str:
     Neutralize any closing-tag token so the content can't break out of its
     inline <style>/<script> wrapper (our assets contain none, but stay safe).
     """
-    text = (_STATIC_DIR / name).read_text()
+    text = (_STATIC_DIR / name).read_text(encoding="utf-8")
     return text.replace("</style", "<\\/style").replace("</script", "<\\/script")
 
 
@@ -35,6 +36,8 @@ async def index(request: Request):
         {
             "input_formats": introspector.input_formats(),
             "output_formats": introspector.output_formats(),
+            # Tells the page to ask for the token; the token itself is never sent.
+            "auth_required": bool(settings.api_token),
         }
     ).replace("<", "\\u003c")
 

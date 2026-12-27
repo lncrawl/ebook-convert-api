@@ -105,10 +105,13 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE_NAME }}
+          # `latest` only from main or a release tag, so a manual run on some
+          # other branch cannot replace the image people pull by default.
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
             type=raw,value=${{ github.sha }}
-            type=raw,value=${{ github.ref_name }}
+            type=ref,event=branch
+            type=ref,event=tag
           labels: |
             org.opencontainers.image.source=${{ github.event.repository.html_url }}
             org.opencontainers.image.revision=${{ github.sha }}

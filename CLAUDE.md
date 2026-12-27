@@ -51,18 +51,41 @@ uv lock --upgrade     # upgrade all deps, regenerate uv.lock
 | `data/catalog.json` | Generated option catalog: `input_plugins`/`output_plugins` (per-format options) + `common_options` (shared options grouped by category) |
 | `app/config.py` | Settings incl. `max_concurrent_jobs` |
 | `app/state.py` | Shared `ProcessPoolExecutor` + `asyncio.Semaphore`; `reset_executor()` rebuilds the pool after a worker crash |
-| `app/core/converter.py` | Calls `ebook-convert` CLI via subprocess (runs in executor worker) |
-| `app/core/introspector.py` | Loads `data/catalog.json`; derives format lists + per-pair grouped options. Filters out `_HIDDEN_OPTIONS` (so the Debug group and unsafe flags never reach users) and re-types `FILE_OPTIONS` entries to `type: "file"` for the UI/Swagger |
-| `app/core/options_builder.py` | Maps a validated `{name: value}` options dict → `ebook-convert` CLI args (each option's `cli_flag` + default; booleans emitted only when they differ from the default). Defines the option-policy sets: `_DENYLIST` (unsafe path flags blocked from CLI building), `FILE_OPTIONS` (exposed as uploads), and `_HIDDEN_OPTIONS` (denylist + Debug group, never shown to users) |
+| `app/core/converter.py` | Runs the `ebook-convert` CLI (in an executor worker) as its own process group, with HOME, TMPDIR and its log inside the job dir. Kills the whole group on timeout or when the job dir passes `MAX_WORKSPACE_MB`; returns only the scrubbed tail of the log on failure |
+| `app/core/introspector.py` | Loads `data/catalog.json`, dropping `BLOCKED_INPUT_FORMATS`; derives format lists + per-pair grouped options. Filters out `_HIDDEN_OPTIONS` (so the Debug group and unsafe flags never reach users) and re-types `FILE_OPTIONS` entries to `type: "file"` for the UI/Swagger |
+| `app/core/options_builder.py` | Maps a validated `{name: value}` options dict → `ebook-convert` CLI args (each option's `cli_flag` + default; booleans emitted only when they differ from the default). Defines the whole option policy: `BLOCKED_INPUT_FORMATS`, `_DENYLIST` (flags never passed), `FILE_OPTIONS` (exposed as uploads), `TEXT_FILE_OPTIONS` (text Calibre would also read as a path, written to a job file first), `_HIDDEN_OPTIONS` (denylist + Debug group) and `_VALUE_PATTERNS` (`validate_options`) |
 | `app/core/options_schema.py` | Builds the `POST /convert` signature from the catalog — one typed form field per option (enum dropdowns for `choice`, `UploadFile` for `FILE_OPTIONS`), skipping `_HIDDEN_OPTIONS`, so Swagger renders rich docs |
-| `app/api/convert.py` | `POST /convert` endpoint; exposes each catalog option as a typed multipart form field. `_partition_options` splits scalars from file uploads; uploaded `FILE_OPTIONS` files are saved into the job temp dir and their path substituted before building CLI args (a raw path string is rejected) |
+| `app/api/convert.py` | `POST /convert` endpoint; exposes each catalog option as a typed multipart form field. Takes a worker slot up front and holds it for the whole job. `_partition_options` splits scalars from file uploads; uploaded `FILE_OPTIONS` files are saved into the job temp dir and their path substituted before building CLI args (a raw path string is rejected) |
 | `app/api/ui.py` | Serves `GET /` — a Jinja-rendered single-page UI with `app/static/{styles.css,app.js}` inlined and the format lists injected (no client `fetch("/formats")`) |
+| `app/middleware/auth.py` | `AuthMiddleware`: bearer-token check, active when `API_TOKEN` is set, run before the body is read. `PUBLIC_PATHS` lists what stays open |
+| `app/middleware/guards.py` | `BodySizeLimitMiddleware` (whole-request size cap, applied before the upload is spooled to disk) and `CrossSiteGuardMiddleware` (refuses browser cross-site writes) |
+| `tests/unit/test_option_policy.py` | Tripwire: every free-text catalog option, and every option whose help mentions files, must be classified. Fails after a catalog regeneration that adds one |
+
+## Security invariants
+
+These hold the service together; a change that breaks one is a vulnerability, not a bug.
+
+- A caller's value never reaches Calibre as a path. Path-taking flags are uploads (`FILE_OPTIONS`),
+  text-or-path flags are written to a job file first (`TEXT_FILE_OPTIONS`), the rest are denied.
+  Some path-taking flags say nothing about files in their help text, so classify by reading
+  Calibre's source for the option, not its description.
+- Input formats that run code or name other files by path stay in `BLOCKED_INPUT_FORMATS`.
+- After a Calibre bump (`CALIBRE_VERSION` in the `Dockerfile`), regenerate the catalog and review
+  every option the policy test flags before adding it to a reviewed list.
+- Everything a conversion writes stays under the job dir, and the conversion is killed, not
+  abandoned, when it runs over its limits.
+- Checks that refuse a request (token, cross-site, size) run in middleware, before the body is
+  read. A FastAPI dependency runs after the upload is already on disk.
+- Only `ConversionError` text goes back to the caller; other exception text is logged.
 
 ## Environment variables
 
 | Variable | Default | Notes |
 | -------- | ------- | ----- |
 | `MAX_CONCURRENT_JOBS` | 2 | Worker process count (`ProcessPoolExecutor` size) |
-| `CONVERSION_TIMEOUT_SECONDS` | 300 | Per-job timeout |
-| `MAX_UPLOAD_MB` | 100 | Multipart upload limit |
-| `USE_AUTH` | false | Set to `true` to enable `AuthMiddleware` stub |
+| `CONVERSION_TIMEOUT_SECONDS` | 300 | Per-job timeout; the conversion is killed |
+| `MAX_UPLOAD_MB` | 100 | Limit for one whole request body |
+| `MAX_WORKSPACE_MB` | 2048 | Disk one job may use while running |
+| `API_TOKEN` | unset | When set, the API requires `Authorization: Bearer <token>` |
+| `CORS_ORIGINS` | unset | Comma-separated browser origins allowed to call the API |
+| `USE_AUTH` | false | Legacy; startup fails if `true` without `API_TOKEN` |

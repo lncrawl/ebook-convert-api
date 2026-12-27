@@ -6,7 +6,7 @@ import functools
 from pathlib import Path
 
 from ..models.introspection import OptionCatalog, OptionGroup, OptionMetadata
-from .options_builder import _HIDDEN_OPTIONS, FILE_OPTIONS
+from .options_builder import _HIDDEN_OPTIONS, BLOCKED_INPUT_FORMATS, FILE_OPTIONS
 
 # data/catalog.json lives at project root (/app/data/catalog.json in container)
 REPO_ROOT = Path(__file__).parents[2]
@@ -28,7 +28,16 @@ _COMMON_ORDER = (
 
 @functools.lru_cache(maxsize=1)
 def get_catalog() -> OptionCatalog:
-    return OptionCatalog.model_validate_json(CATALOG_PATH.read_text())
+    """The catalog, minus the input formats this service refuses.
+
+    Dropping them here keeps every consumer in step: the format lists, the
+    per-pair options and the /convert form (so their plugin-only options, such
+    as a recipe's username and password, are never advertised either).
+    """
+    catalog = OptionCatalog.model_validate_json(CATALOG_PATH.read_text(encoding="utf-8"))
+    for fmt in BLOCKED_INPUT_FORMATS:
+        catalog.input_plugins.pop(fmt, None)
+    return catalog
 
 
 def calibre_version() -> str:

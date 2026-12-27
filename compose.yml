@@ -5,12 +5,21 @@ services:
       target: app
     image: ebook-convert-api
     container_name: ebook-convert
+    # Loopback only. The service runs documents from whoever can reach it, so
+    # publish it wider only behind API_TOKEN or a network you trust.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       MAX_CONCURRENT_JOBS: "4"
       CONVERSION_TIMEOUT_SECONDS: "300"
       MAX_UPLOAD_MB: "100"
+      MAX_WORKSPACE_MB: "2048"
+      API_TOKEN: "${API_TOKEN:-}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 2048
     deploy:
       resources:
         limits:

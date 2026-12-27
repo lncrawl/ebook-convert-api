@@ -1,17 +1,52 @@
-"""Auth middleware stub — wired into the app but bypassed when USE_AUTH=false.
+"""Shared-token authentication, enabled by setting API_TOKEN.
 
-To enable: set USE_AUTH=true in environment and implement token validation
-inside the request block below.
+Checked before the request body is read, so a caller without the token cannot
+make the server receive an upload.
 """
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from __future__ import annotations
+
+import hmac
+
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+# Reachable without the token: the UI shell (it asks for the token itself), the
+# API docs (the schema of an open-source project) and the health probes.
+PUBLIC_PATHS: frozenset[str] = frozenset(
+    {
+        "/",
+        "/ready",
+        "/health",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+    }
+)
 
 
-class AuthMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next: object) -> Response:
-        # Passthrough — authentication not yet implemented.
-        # When USE_AUTH=true, validate the Authorization header here before
-        # calling call_next(request).
-        return await call_next(request)  # type: ignore[operator]
+class AuthMiddleware:
+    def __init__(self, app: ASGIApp, token: str) -> None:
+        if not token:
+            raise ValueError("AuthMiddleware needs a non-empty token")
+        self.app = app
+        self._token = token.encode()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] in PUBLIC_PATHS:
+            await self.app(scope, receive, send)
+            return
+
+        scheme, _, credential = Headers(scope=scope).get("authorization", "").partition(" ")
+        supplied = credential.strip().encode()
+        if scheme.lower() == "bearer" and hmac.compare_digest(supplied, self._token):
+            await self.app(scope, receive, send)
+            return
+
+        response = JSONResponse(
+            {"detail": "Missing or invalid API token."},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+        await response(scope, receive, send)

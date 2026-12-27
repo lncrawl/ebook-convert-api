@@ -23,8 +23,12 @@ BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
 # hitting the server at collection time.
 REPO_ROOT = Path(__file__).parents[2]
 _CATALOG_PATH = REPO_ROOT / "data" / "catalog.json"
-_catalog = json.loads(_CATALOG_PATH.read_text())
-INPUT_FORMATS: list[str] = sorted(_catalog["input_plugins"])
+_catalog = json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
+# Formats Calibre can read but the API refuses (mirrors BLOCKED_INPUT_FORMATS in
+# app/core/options_builder.py; kept as a literal so these tests need only the
+# catalog and a running server).
+BLOCKED_INPUT_FORMATS: frozenset[str] = frozenset({"recipe", "downloaded_recipe", "opf"})
+INPUT_FORMATS: list[str] = sorted(set(_catalog["input_plugins"]) - BLOCKED_INPUT_FORMATS)
 OUTPUT_FORMATS: list[str] = sorted(_catalog["output_plugins"])
 
 

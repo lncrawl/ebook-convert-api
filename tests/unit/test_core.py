@@ -3,15 +3,18 @@ converter, tempfiles."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+import os
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
-from app.core import introspector, options_schema
+from app.core import converter, introspector, options_schema
 from app.core.converter import convert
-from app.core.options_builder import _as_bool, _bool_flag, build_cli_args
+from app.core.options_builder import _as_bool, _bool_flag, build_cli_args, validate_options
 from app.models.introspection import OptionMetadata
-from app.utils.errors import ConversionError
+from app.utils.errors import ConversionError, ConversionTimeout, InvalidOptionError
 from app.utils.tempfiles import ConversionTempDir
 
 
@@ -73,6 +76,31 @@ def test_build_cli_args_skips_denylisted_and_unknown():
     assert build_cli_args({"extract_to": "/etc/passwd", "mystery": "x"}, meta) == []
 
 
+def test_build_cli_args_skips_denylisted_even_with_metadata():
+    # The denylist holds even if a flag's metadata somehow reaches the builder.
+    meta = {
+        "allow_local_files_outside_root": _meta(
+            "allow_local_files_outside_root", "bool", default=False
+        ),
+        "read_metadata_from_opf": _meta("read_metadata_from_opf", "str"),
+    }
+    args = build_cli_args(
+        {"allow_local_files_outside_root": "true", "read_metadata_from_opf": "/x.opf"}, meta
+    )
+    assert args == []
+
+
+def test_validate_options():
+    validate_options({"title": "A book", "markdown_extensions": "footnotes, tables, toc"})
+    validate_options({"markdown_extensions": ""})
+    with pytest.raises(InvalidOptionError):
+        validate_options({"markdown_extensions": "some.module"})
+    with pytest.raises(InvalidOptionError):
+        validate_options({"markdown_extensions": "pkg:Class"})
+    with pytest.raises(InvalidOptionError):
+        validate_options({"title": "bad\x00title"})
+
+
 # --- options_schema --------------------------------------------------------
 
 
@@ -125,22 +153,42 @@ def test_file_options_are_retyped_for_display():
     # the endpoint substitutes the uploaded path.
     by_name = introspector.options_by_name("epub", "pdf")
     assert by_name["cover"].type == "file"
-    assert by_name["read_metadata_from_opf"].type == "file"
+    assert by_name["search_replace"].type == "file"
+    # The HTML output's templates are files too, so they are uploads as well.
+    by_name = introspector.options_by_name("epub", "zip")
+    assert by_name["template_css"].type == "file"
+    assert by_name["template_html"].type == "file"
+    assert by_name["template_html_index"].type == "file"
+    # Text that Calibre would also accept as a path stays a text field.
+    assert by_name["extra_css"].type == "str"
+
+
+_NEVER_EXPOSED = {
+    "extract_to",
+    "verbose",
+    "debug_pipeline",
+    "allow_local_files_outside_root",
+    "read_metadata_from_opf",
+}
 
 
 def test_hidden_options_are_not_exposed():
-    # Unsafe path flags and Calibre's Debug group must never reach users — not in
+    # Unsafe flags and Calibre's Debug group must never reach users, neither in
     # the per-pair options (UI + validation) nor the Debug group itself.
-    # epub->epub is a pair whose output owns extract_to.
-    by_name = introspector.options_by_name("epub", "epub")
-    assert {"extract_to", "verbose", "debug_pipeline"}.isdisjoint(by_name)
+    # epub->epub is a pair whose output owns extract_to; html input owns
+    # allow_local_files_outside_root.
+    for in_fmt in ("epub", "html"):
+        by_name = introspector.options_by_name(in_fmt, "epub")
+        assert _NEVER_EXPOSED.isdisjoint(by_name)
     groups = {g.group for g in introspector.combined_options("epub", "epub")}
     assert "Debug" not in groups
 
 
 def test_convert_signature_omits_hidden_params():
     params = set(options_schema.convert_signature().parameters)
-    assert {"extract_to", "verbose", "debug_pipeline"}.isdisjoint(params)
+    assert _NEVER_EXPOSED.isdisjoint(params)
+    # Options that only the blocked recipe input has are gone with it.
+    assert {"username", "password", "recipe_specific_option"}.isdisjoint(params)
 
 
 def test_combined_options_unknown_pair_is_empty_of_format_groups():
@@ -157,30 +205,124 @@ def test_ordered_common_groups_appends_unknown():
 # --- converter -------------------------------------------------------------
 
 
-def test_converter_success(monkeypatch):
-    monkeypatch.setattr(
-        "app.core.converter.subprocess.run",
-        lambda *a, **k: SimpleNamespace(returncode=0, stdout="ok", stderr=""),
-    )
-    convert("in.epub", "out.pdf", ["--x"])  # should not raise
+# A stand-in for ebook-convert, run as a real process so the limits are exercised
+# for real. Its behaviour is picked by the first option after the two paths.
+_STAND_IN = r"""
+import os, subprocess, sys, time
+
+inp, outp, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+if mode == "--ok":
+    with open(outp, "w", encoding="utf-8") as fh:
+        for name in ("HOME", "TMPDIR", "CALIBRE_TEMP_DIR", "API_TOKEN"):
+            fh.write(name + "=" + os.environ.get(name, "<unset>") + "\n")
+        fh.write("CWD=" + os.getcwd() + "\n")
+elif mode == "--fail":
+    print("could not read " + inp)
+    sys.exit(3)
+elif mode == "--sleep":
+    time.sleep(120)
+elif mode == "--spawn":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    with open(outp + ".pid", "w") as fh:
+        fh.write(str(child.pid))
+    time.sleep(120)
+elif mode == "--fill":
+    with open(os.path.join(os.environ["TMPDIR"], "big.bin"), "wb") as fh:
+        fh.write(b"x" * (3 * 1024 * 1024))
+        fh.flush()
+        os.fsync(fh.fileno())
+    time.sleep(120)
+"""
+
+_MB = 1024 * 1024
 
 
-def test_converter_nonzero_raises(monkeypatch):
-    monkeypatch.setattr(
-        "app.core.converter.subprocess.run",
-        lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="bad input"),
-    )
-    with pytest.raises(ConversionError, match="bad input"):
-        convert("in.epub", "out.pdf", [])
+@pytest.fixture
+def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """A job dir with an input file, and the stand-in wired in as the converter."""
+    script = tmp_path / "stand_in.py"
+    script.write_text(_STAND_IN, encoding="utf-8")
+    monkeypatch.setattr(converter, "_COMMAND", [sys.executable, str(script)])
+    monkeypatch.setattr(converter, "_POLL_SECONDS", 0.05)
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    (job_dir / "input.epub").write_bytes(b"book")
+    return str(job_dir / "input.epub"), str(job_dir / "output.pdf")
 
 
-def test_converter_missing_binary_raises(monkeypatch):
-    def raise_fnf(*a, **k):
-        raise FileNotFoundError
+def test_converter_success_runs_inside_the_job_dir(job, monkeypatch):
+    inp, outp = job
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+    convert(inp, outp, ["--ok"], 30, 100 * _MB)
+    seen = dict(line.split("=", 1) for line in Path(outp).read_text().splitlines())
+    job_dir = Path(inp).parent.resolve()
+    # Home, scratch space and working dir are all under the job dir, so removing
+    # it removes everything the conversion wrote.
+    for name in ("HOME", "TMPDIR", "CALIBRE_TEMP_DIR", "CWD"):
+        assert job_dir in Path(seen[name]).resolve().parents, name
+    # The service's secret is not handed to a process that runs untrusted input.
+    assert seen["API_TOKEN"] == "<unset>"
 
-    monkeypatch.setattr("app.core.converter.subprocess.run", raise_fnf)
+
+def test_converter_nonzero_raises_with_scrubbed_log(job):
+    inp, outp = job
+    with pytest.raises(ConversionError) as err:
+        convert(inp, outp, ["--fail"], 30, 100 * _MB)
+    message = str(err.value)
+    assert "could not read input.epub" in message
+    assert str(Path(inp).parent) not in message
+
+
+def test_converter_missing_binary_raises(job, monkeypatch):
+    inp, outp = job
+    monkeypatch.setattr(converter, "_COMMAND", ["no-such-ebook-convert-binary"])
     with pytest.raises(ConversionError, match="not found"):
-        convert("in.epub", "out.pdf", [])
+        convert(inp, outp, [], 30, 100 * _MB)
+
+
+def test_converter_kills_on_timeout(job):
+    inp, outp = job
+    started = time.monotonic()
+    with pytest.raises(ConversionTimeout):
+        convert(inp, outp, ["--sleep"], 0.5, 100 * _MB)
+    # Returned because the process was killed, not because it finished.
+    assert time.monotonic() - started < 30
+
+
+@pytest.mark.skipif(os.name == "nt", reason="process groups are POSIX-only")
+def test_converter_kills_helper_processes_too(job):
+    inp, outp = job
+    with pytest.raises(ConversionTimeout):
+        convert(inp, outp, ["--spawn"], 1.5, 100 * _MB)
+    child_pid = int(Path(outp + ".pid").read_text())
+    for _ in range(100):
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            return
+        # A killed child of a killed parent may linger as a zombie until init
+        # reaps it; a zombie is dead for our purposes.
+        stat = Path(f"/proc/{child_pid}/stat")
+        if stat.exists() and stat.read_text().rsplit(")", 1)[-1].split()[0] == "Z":
+            return
+        time.sleep(0.1)
+    pytest.fail("helper process survived the timeout")
+
+
+def test_converter_kills_when_workspace_is_over_the_limit(job):
+    inp, outp = job
+    started = time.monotonic()
+    with pytest.raises(ConversionError, match="disk"):
+        convert(inp, outp, ["--fill"], 60, 1 * _MB)
+    assert time.monotonic() - started < 30
+
+
+def test_exceeds_counts_nested_files(tmp_path):
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "f.bin").write_bytes(b"x" * 300_000)
+    assert converter._exceeds(tmp_path, 100_000)
+    assert not converter._exceeds(tmp_path, 50 * _MB)
+    assert not converter._exceeds(tmp_path / "missing", 1)
 
 
 # --- tempfiles -------------------------------------------------------------

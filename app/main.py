@@ -10,7 +10,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api import convert, formats, health, ui
 from .config import settings
+from .middleware.auth import AuthMiddleware
+from .middleware.guards import BodySizeLimitMiddleware, CrossSiteGuardMiddleware
 from .state import set_executor, set_semaphore
+
+# Room on top of MAX_UPLOAD_MB for the multipart framing and the text fields.
+_BODY_OVERHEAD_BYTES = 1024 * 1024
 
 
 @asynccontextmanager
@@ -33,17 +38,25 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # The middleware added last runs first. A request therefore meets, in order:
+    # CORS, the token check, the cross-site guard, then the body size limit. So
+    # nothing of an upload is read from a caller who failed an earlier check.
+    origins = settings.cors_origin_list
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_upload_mb * 1024 * 1024 + _BODY_OVERHEAD_BYTES,
     )
-
-    if settings.use_auth:
-        from app.middleware.auth import AuthMiddleware
-
-        app.add_middleware(AuthMiddleware)
+    app.add_middleware(CrossSiteGuardMiddleware, allowed_origins=origins)
+    if settings.api_token:
+        app.add_middleware(AuthMiddleware, token=settings.api_token)
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["Content-Disposition"],
+        )
 
     app.include_router(convert.router, tags=["Request"])
     app.include_router(formats.router, tags=["Metadata"])
