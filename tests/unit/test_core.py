@@ -216,6 +216,10 @@ if mode == "--ok":
         for name in ("HOME", "TMPDIR", "CALIBRE_TEMP_DIR", "API_TOKEN"):
             fh.write(name + "=" + os.environ.get(name, "<unset>") + "\n")
         fh.write("CWD=" + os.getcwd() + "\n")
+elif mode == "--progress":
+    print("1% Converting input to HTML...")
+    print("50% of the readers like " + inp)
+    print("no progress, 99% sure")
 elif mode == "--fail":
     print("could not read " + inp)
     sys.exit(3)
@@ -315,6 +319,19 @@ def test_converter_kills_when_workspace_is_over_the_limit(job):
     with pytest.raises(ConversionError, match="disk"):
         convert(inp, outp, ["--fill"], 60, 1 * _MB)
     assert time.monotonic() - started < 30
+
+
+def test_the_command_names_a_script_that_exists():
+    assert Path(converter._COMMAND[2]).is_file()
+
+
+def test_read_progress_is_the_last_line_that_tells_it(job):
+    inp, outp = job
+    job_dir = Path(inp).parent
+    assert converter.read_progress(job_dir) == (0, "")
+    convert(inp, outp, ["--progress"], 30, 100 * _MB)
+    # Without the path of the job, like every other message that leaves the service.
+    assert converter.read_progress(job_dir) == (50, "of the readers like input.epub")
 
 
 def test_exceeds_counts_nested_files(tmp_path):

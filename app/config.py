@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     # Disk a single job may use while it runs (input, output, Calibre's scratch files).
     max_workspace_mb: int = Field(default=2048, gt=0)
     max_concurrent_jobs: int = Field(default=2, gt=0)
+    # Files of one PDF that are rendered at once. Calibre would take one for each CPU of the
+    # machine, whatever the container is allowed to use.
+    pdf_renderers: int = Field(default=4, gt=0)
 
     # Shared secret. When set, every route except the UI shell, the docs and the
     # health probes requires `Authorization: Bearer <token>`.

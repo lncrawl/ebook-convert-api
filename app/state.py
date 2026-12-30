@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 from .config import settings
 
 _executor: ProcessPoolExecutor | None = None
 _semaphore: asyncio.Semaphore | None = None
+
+# The directory of each running conversion whose caller chose an id to ask after it with.
+running_jobs: dict[str, Path] = {}
 
 
 def set_executor(executor: ProcessPoolExecutor) -> None:

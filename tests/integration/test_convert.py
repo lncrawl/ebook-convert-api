@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import io
+import random
+import threading
 import zipfile
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -31,6 +34,63 @@ def test_epub_to_output_format(
     assert len(resp.content) > 0
     cd = resp.headers.get("content-disposition", "")
     assert f".{out_fmt}" in cd
+
+
+def test_pdf_tells_how_far_it_is(
+    client: httpx2.Client,
+) -> None:
+    """Only the renderer changed by app/core/calibre_patches/pdf.py counts the files."""
+    # Each heading is a file of its own in the PDF, and enough of them take a moment to render.
+    page = "".join(f"<h1>Chapter {n}</h1>" + "<p>Some text.</p>" * 40 for n in range(60))
+    data = f"<html><body>{page}</body></html>".encode()
+    progress_id = uuid4().hex
+    seen: list[str] = []
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(0.05):
+            resp = client.get(f"/progress/{progress_id}")
+            if resp.status_code == 200:
+                seen.append(resp.json()["message"])
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        resp = client.post(
+            "/convert",
+            params={"progress_id": progress_id},
+            files={"file": ("book.html", data, "text/html")},
+            data={"output_format": "pdf"},
+        )
+    finally:
+        done.set()
+        watcher.join()
+    assert resp.status_code == 200, resp.text
+    assert any(message.startswith("Rendered ") for message in seen), sorted(set(seen))
+    assert client.get(f"/progress/{progress_id}").status_code == 404
+
+
+@pytest.mark.parametrize("out_fmt", ["mobi", "azw3", "pdb", "tcr"])
+def test_compressed_text_reads_back(client: httpx2.Client, out_fmt: str) -> None:
+    """These are compressed by native/, and Calibre has to get the same text out of them."""
+    words = "the cat sat on a mat while Rain fell over old towns, and nobody came by. ".split()
+    chance = random.Random(1)
+    lines = [f"Line {n} " + " ".join(chance.choices(words, k=40)) for n in range(400)]
+    data = "".join(f"<p>{line}</p>" for line in lines).encode()
+    resp = client.post(
+        "/convert",
+        files={"file": ("book.html", b"<html><body>" + data + b"</body></html>", "text/html")},
+        data={"output_format": out_fmt},
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.post(
+        "/convert",
+        files={"file": (f"book.{out_fmt}", resp.content, "application/octet-stream")},
+        data={"output_format": "txt", "max_line_length": "0"},
+    )
+    assert resp.status_code == 200, resp.text
+    text = " ".join(resp.content.decode("utf-8-sig").split())
+    assert [line for line in lines if line not in text] == []
 
 
 # ---------------------------------------------------------------------------

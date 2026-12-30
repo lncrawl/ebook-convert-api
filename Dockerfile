@@ -56,6 +56,18 @@ RUN cd /opt/calibre \
     && find . -type f -name '*.pyc' -delete
 
 #------------------------------------------------
+# Native: the compressors that replace Calibre's (see native/).
+#------------------------------------------------
+FROM debian:trixie-slim AS native
+
+RUN apt-get update -yq \
+    && apt-get install -yq --no-install-recommends gcc libc6-dev
+
+COPY native/ /native/
+RUN gcc -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC \
+    -o /libebook_compress.so /native/*.c
+
+#------------------------------------------------
 # Runtime: Minimal dependencies for running Calibre ebook-convert
 #------------------------------------------------
 FROM python:3.14-slim-trixie AS runtime
@@ -88,6 +100,7 @@ WORKDIR /app
 
 COPY --from=calibre /opt/calibre /opt/calibre
 COPY --from=calibre /catalog.json ./data/catalog.json
+COPY --from=native /libebook_compress.so /usr/local/lib/
 ENV PATH="/opt/calibre:/app/.venv/bin:${PATH}"
 
 #------------------------------------------------
@@ -138,6 +151,9 @@ RUN useradd -r -u 1001 -g 0 -d /app app \
     && chmod -R a+rX,go-w /app
 
 USER 1001
+
+# Fails when a new Calibre no longer has what app/core/calibre_patches changes.
+RUN calibre-debug -e app/core/calibre_convert.py -- --check-patches
 
 EXPOSE 8000
 

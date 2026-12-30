@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from .. import state
 from ..config import settings
 from ..core import introspector, options_schema
-from ..core.converter import convert
+from ..core.converter import convert, read_progress
 from ..core.formats import MIME_TYPES
 from ..core.options_builder import (
     FILE_OPTIONS,
@@ -24,6 +24,7 @@ from ..core.options_builder import (
     validate_options,
 )
 from ..models.introspection import OptionMetadata
+from ..models.progress import Progress
 from ..utils.errors import ConversionError, ConversionTimeout, InvalidOptionError
 from ..utils.tempfiles import ConversionTempDir
 
@@ -100,6 +101,7 @@ async def convert_file(
     background_tasks: BackgroundTasks,
     file: UploadFile,
     output_format: str,
+    progress_id: str | None = None,
     **options: object,
 ) -> FileResponse:
     # Detect input format from upload filename
@@ -138,6 +140,8 @@ async def convert_file(
     tmp = ConversionTempDir()
     try:
         tmp_path = tmp.__enter__()
+        if progress_id:
+            state.running_jobs[progress_id] = tmp_path
 
         # Stream the main upload into the temp dir, enforcing the size limit.
         input_path = tmp_path / f"input.{suffix}"
@@ -227,7 +231,22 @@ async def convert_file(
         tmp.cleanup()
         raise HTTPException(status_code=500, detail="Internal error during conversion") from exc
     finally:
+        if progress_id:
+            state.running_jobs.pop(progress_id, None)
         semaphore.release()
+
+
+@router.get("/progress/{progress_id}")
+def get_progress(progress_id: str) -> Progress:
+    """How far a conversion is that was started with this `progress_id`.
+
+    `404` before its upload has arrived and after it has ended.
+    """
+    job_dir = state.running_jobs.get(progress_id)
+    if job_dir is None:
+        raise HTTPException(status_code=404, detail="No conversion runs under this id")
+    percent, message = read_progress(job_dir)
+    return Progress(percent=percent, message=message)
 
 
 # Replace the placeholder signature with one field per catalog option so FastAPI

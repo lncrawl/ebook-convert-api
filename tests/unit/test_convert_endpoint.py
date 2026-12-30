@@ -76,6 +76,36 @@ def test_worker_gets_the_time_and_disk_limits(client, set_convert):
     assert max_workspace_bytes == convert_mod._MAX_WORKSPACE_BYTES
 
 
+def test_progress_can_be_asked_for_while_it_runs(client, set_convert):
+    seen = []
+
+    def fake(inp, outp, args, *_):
+        work = Path(inp).parent / "work"
+        work.mkdir()
+        (work / "convert.log").write_text("34% Running transforms on e-book...\n")
+        seen.append(client.get("/progress/some-random-id").json())
+        seen.append(client.get("/progress/some-other-id").status_code)
+        Path(outp).write_bytes(b"x")
+
+    set_convert(fake)
+    r = client.post(
+        "/convert?progress_id=some-random-id", files=FILES, data={"output_format": "epub"}
+    )
+    assert r.status_code == 200, r.text
+    assert seen == [{"percent": 34, "message": "Running transforms on e-book..."}, 404]
+    assert client.get("/progress/some-random-id").status_code == 404
+    assert not state.running_jobs
+
+
+def test_progress_id_must_be_plain(client, set_convert):
+    set_convert(_write_output)
+    for bad in ("short", "../../etc/passwd", "x" * 65):
+        r = client.post(
+            "/convert", params={"progress_id": bad}, files=FILES, data={"output_format": "epub"}
+        )
+        assert r.status_code == 422, bad
+
+
 def test_unsupported_input_extension(client):
     r = _post(client, file=("book.xyz", b"x", "application/octet-stream"))
     assert r.status_code == 400

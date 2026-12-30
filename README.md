@@ -182,6 +182,7 @@ with open("book.mobi", "wb") as out:
 | Method | Path                                  | Purpose                                         |
 | ------ | ------------------------------------- | ----------------------------------------------- |
 | `POST` | `/convert`                            | Convert a file.                                 |
+| `GET`  | `/progress/{progress_id}`             | Tell how far a running conversion is.           |
 | `GET`  | `/formats`                            | List the supported input and output formats.    |
 | `GET`  | `/formats/{in_fmt}/{out_fmt}/options` | List the options valid for one conversion.      |
 | `GET`  | `/health`                             | Service status and Calibre version.             |
@@ -213,6 +214,17 @@ folder of files, so it is returned as a ZIP.
 | `422`  | Invalid `output_format`, or an option with a bad value.           |
 | `503`  | All workers are busy. Retry after a moment.                       |
 | `504`  | Conversion timed out and was killed.                              |
+
+### `GET /progress/{progress_id}`
+
+Tells how far a conversion is. Choose a random id of 8 to 64 letters, digits, `-` or `_`, start the
+conversion with `POST /convert?progress_id=<id>`, and ask from a second connection while it runs.
+
+```json
+{ "percent": 74, "message": "Rendered 151 of 754 files" }
+```
+
+It answers `404` before the upload has arrived and after the conversion has ended.
 
 ### `GET /formats`
 
@@ -339,6 +351,7 @@ All settings are environment variables, and all are optional.
 | Variable                     | Default | Description                                                                         |
 | ---------------------------- | ------- | ----------------------------------------------------------------------------------- |
 | `MAX_CONCURRENT_JOBS`        | `2`     | Number of conversions that run at once.                                             |
+| `PDF_RENDERERS`              | `4`     | Files of one PDF that are rendered at once. Each takes about 90 MB.                 |
 | `CONVERSION_TIMEOUT_SECONDS` | `300`   | Time limit for one conversion. It is killed and `504` is returned.                  |
 | `MAX_UPLOAD_MB`              | `100`   | Size limit for one whole request: the input file plus any option uploads.           |
 | `MAX_WORKSPACE_MB`           | `2048`  | Disk one conversion may use. It is killed and `400` is returned.                    |
@@ -349,6 +362,8 @@ All settings are environment variables, and all are optional.
 > **Sizing.** `MAX_CONCURRENT_JOBS` is the number of worker processes. Match it to the CPUs you
 > give the container and to the memory a conversion needs. PDF output is the heaviest, at roughly
 > 350 to 550 MB per job, so `--cpus=4 --memory=3g` comfortably runs `MAX_CONCURRENT_JOBS=4`.
+> A very long book needs more: one of 740 chapters and 11,000 pages takes about 1.3 GB for its PDF,
+> and 300 to 650 MB for the other formats.
 
 `USE_AUTH=true` from older versions is still read. The service refuses to start with it unless
 `API_TOKEN` is also set, so authentication can no longer be on in name only.

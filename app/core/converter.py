@@ -3,22 +3,36 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from ..config import settings
 from ..utils.errors import ConversionError, ConversionTimeout
 
 # The program to run, as an argument list so tests can swap in a stand-in.
-_COMMAND: list[str] = ["ebook-convert"]
+# It is `ebook-convert` with Calibre's slow spots replaced.
+_COMMAND: list[str] = [
+    "calibre-debug",
+    "-e",
+    str(Path(__file__).with_name("calibre_convert.py")),
+    "--",
+]
 
 # How often the running conversion is checked against its time and disk limits.
 _POLL_SECONDS = 0.5
 
 # How much of the end of a failed conversion's output is returned to the caller.
 _LOG_TAIL_BYTES = 8192
+
+# How much of the end of a running conversion's output is searched for its progress.
+_PROGRESS_TAIL_BYTES = 65536
+
+# How Calibre says how far it is, such as "34% Running transforms on e-book...".
+_PROGRESS = re.compile(r"^(\d{1,3})% (.+)$", re.MULTILINE)
 
 # Never handed to the conversion: it runs untrusted documents.
 _SECRET_ENV = ("API_TOKEN",)
@@ -44,13 +58,14 @@ def convert(
     scratch = work / "tmp"
     home.mkdir(parents=True, exist_ok=True)
     scratch.mkdir(parents=True, exist_ok=True)
-    log_path = work / "convert.log"
+    log_path = _log_path(job_dir)
 
     env = {
         **os.environ,
         "HOME": str(home),
         "TMPDIR": str(scratch),
         "CALIBRE_TEMP_DIR": str(scratch),
+        "PDF_RENDERERS": str(settings.pdf_renderers),
     }
     for name in _SECRET_ENV:
         env.pop(name, None)
@@ -144,12 +159,25 @@ def _exceeds(root: Path, limit: int) -> bool:
     return False
 
 
-def _log_tail(log_path: Path, job_dir: Path) -> str:
+def read_progress(job_dir: Path) -> tuple[int, str]:
+    """How far the conversion in ``job_dir`` is, in percent, and what it is doing."""
+    found = _PROGRESS.findall(_log_tail(_log_path(job_dir), job_dir, _PROGRESS_TAIL_BYTES))
+    if not found:
+        return 0, ""
+    percent, message = found[-1]
+    return min(100, int(percent)), message.strip()
+
+
+def _log_path(job_dir: Path) -> Path:
+    return job_dir / "work" / "convert.log"
+
+
+def _log_tail(log_path: Path, job_dir: Path, size: int = _LOG_TAIL_BYTES) -> str:
     """The end of the conversion log, with the job directory's path removed."""
     try:
         with log_path.open("rb") as fh:
             fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - _LOG_TAIL_BYTES))
+            fh.seek(max(0, fh.tell() - size))
             text = fh.read().decode("utf-8", errors="replace")
     except OSError:
         return ""

@@ -52,6 +52,9 @@ uv lock --upgrade     # upgrade all deps, regenerate uv.lock
 | `app/config.py` | Settings incl. `max_concurrent_jobs` |
 | `app/state.py` | Shared `ProcessPoolExecutor` + `asyncio.Semaphore`; `reset_executor()` rebuilds the pool after a worker crash |
 | `app/core/converter.py` | Runs the `ebook-convert` CLI (in an executor worker) as its own process group, with HOME, TMPDIR and its log inside the job dir. Kills the whole group on timeout or when the job dir passes `MAX_WORKSPACE_MB`; returns only the scrubbed tail of the log on failure |
+| `app/core/calibre_convert.py` | Run by `calibre-debug -e` in place of `ebook-convert`. Applies `calibre_patches/`, then converts. With `--check-patches` it only tells whether all of them fit the installed Calibre, which the `Dockerfile` runs, so a bump that breaks one fails the build |
+| `app/core/calibre_patches/` | Replacements for what is slow in Calibre on a long book, one module each: `pdf` (memory, headers, progress), `compression` (MOBI, AZW3, PDB, TCR, through `native/`), `markup` (RB, PMLZ), `heuristics`, `regex`, `styles`. Runs in Calibre's Python, not ours. The output must stay the same as Calibre's |
+| `native/` | The compressors in C, built in a stage of the `Dockerfile` into `/usr/local/lib/libebook_compress.so`. A change needs a new image, also in development |
 | `app/core/introspector.py` | Loads `data/catalog.json`, dropping `BLOCKED_INPUT_FORMATS`; derives format lists + per-pair grouped options. Filters out `_HIDDEN_OPTIONS` (so the Debug group and unsafe flags never reach users) and re-types `FILE_OPTIONS` entries to `type: "file"` for the UI/Swagger |
 | `app/core/options_builder.py` | Maps a validated `{name: value}` options dict → `ebook-convert` CLI args (each option's `cli_flag` + default; booleans emitted only when they differ from the default). Defines the whole option policy: `BLOCKED_INPUT_FORMATS`, `_DENYLIST` (flags never passed), `FILE_OPTIONS` (exposed as uploads), `TEXT_FILE_OPTIONS` (text Calibre would also read as a path, written to a job file first), `_HIDDEN_OPTIONS` (denylist + Debug group) and `_VALUE_PATTERNS` (`validate_options`) |
 | `app/core/options_schema.py` | Builds the `POST /convert` signature from the catalog — one typed form field per option (enum dropdowns for `choice`, `UploadFile` for `FILE_OPTIONS`), skipping `_HIDDEN_OPTIONS`, so Swagger renders rich docs |
@@ -111,6 +114,7 @@ release, and `latest` moves only when a version is released.
 | Variable | Default | Notes |
 | -------- | ------- | ----- |
 | `MAX_CONCURRENT_JOBS` | 2 | Worker process count (`ProcessPoolExecutor` size) |
+| `PDF_RENDERERS` | 4 | Files of one PDF rendered at once |
 | `CONVERSION_TIMEOUT_SECONDS` | 300 | Per-job timeout; the conversion is killed |
 | `MAX_UPLOAD_MB` | 100 | Limit for one whole request body |
 | `MAX_WORKSPACE_MB` | 2048 | Disk one job may use while running |

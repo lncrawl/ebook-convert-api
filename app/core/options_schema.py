@@ -11,7 +11,7 @@ import html
 import inspect
 from typing import Annotated, Any, Literal
 
-from fastapi import BackgroundTasks, File, Form, UploadFile
+from fastapi import BackgroundTasks, File, Form, Query, UploadFile
 
 from ..models.introspection import OptionMetadata
 from .introspector import get_catalog, output_formats
@@ -30,7 +30,16 @@ OutputFormat = Literal[tuple(output_formats())]  # type: ignore[valid-type]
 
 # Fixed endpoint parameters — a catalog option sharing one of these names (e.g.
 # `output_format`) is skipped to avoid a duplicate parameter in the signature.
-_RESERVED = frozenset({"background_tasks", "file", "output_format"})
+_RESERVED = frozenset({"background_tasks", "file", "output_format", "progress_id"})
+
+# Chosen by the caller, who is the only one to know it, so it should be a random one.
+ProgressId = Annotated[
+    str | None,
+    Query(
+        pattern=r"^[A-Za-z0-9_-]{8,64}$",
+        description="A random id to ask `GET /progress/{progress_id}` with while this runs",
+    ),
+]
 
 
 def _annotation_for(opt: OptionMetadata) -> object:
@@ -96,6 +105,12 @@ def convert_signature() -> inspect.Signature:
             "output_format",
             inspect.Parameter.POSITIONAL_OR_KEYWORD,
             annotation=Annotated[OutputFormat, Form(description="Target output format")],
+        ),
+        inspect.Parameter(
+            "progress_id",
+            inspect.Parameter.KEYWORD_ONLY,
+            default=None,
+            annotation=ProgressId,
         ),
     ]
     return inspect.Signature([*fixed, *_option_parameters()])
