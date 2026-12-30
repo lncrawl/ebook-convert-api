@@ -40,9 +40,15 @@ def test_pdf_tells_how_far_it_is(
     client: httpx2.Client,
 ) -> None:
     """Only the renderer changed by app/core/calibre_patches/pdf.py counts the files."""
-    # Each heading is a file of its own in the PDF, and enough of them take a moment to render.
+    # An EPUB has a file for each chapter. The HTML itself would be rendered as a single file, whose
+    # one message is gone before anyone can ask for it.
     page = "".join(f"<h1>Chapter {n}</h1>" + "<p>Some text.</p>" * 40 for n in range(60))
-    data = f"<html><body>{page}</body></html>".encode()
+    book = client.post(
+        "/convert",
+        files={"file": ("book.html", f"<html><body>{page}</body></html>".encode(), "text/html")},
+        data={"output_format": "epub"},
+    )
+    assert book.status_code == 200, book.text
     progress_id = uuid4().hex
     seen: list[str] = []
     done = threading.Event()
@@ -59,14 +65,14 @@ def test_pdf_tells_how_far_it_is(
         resp = client.post(
             "/convert",
             params={"progress_id": progress_id},
-            files={"file": ("book.html", data, "text/html")},
+            files={"file": ("book.epub", book.content, "application/epub+zip")},
             data={"output_format": "pdf"},
         )
     finally:
         done.set()
         watcher.join()
     assert resp.status_code == 200, resp.text
-    assert any(message.startswith("Rendered ") for message in seen), sorted(set(seen))
+    assert any(message.endswith(" of 60 files") for message in seen), sorted(set(seen))
     assert client.get(f"/progress/{progress_id}").status_code == 404
 
 
