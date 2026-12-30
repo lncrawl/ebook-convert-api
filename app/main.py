@@ -34,7 +34,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="ebook-convert-api",
         description="HTTP API wrapping Calibre's ebook-convert pipeline",
-        version="0.3.1",
+        version="0.4.0",
         lifespan=lifespan,
     )
 

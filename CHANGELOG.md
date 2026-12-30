@@ -6,6 +6,19 @@ All notable changes are documented here. The format is based on [Keep a Changelo
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- **`GET /progress/{progress_id}` tells how far a conversion is.** Choose the id yourself and send it as `POST /convert?progress_id=<id>`. For PDF it counts the rendered files.
+- `PDF_RENDERERS` sets how many files of a PDF are rendered at once, 4 by default. Calibre took one per CPU of the machine, whatever the container was allowed to use.
+
+### Fixed
+
+- **PDF output takes far less memory on a long book.** The renderer kept about 13 MB of every chapter, so 100 chapters took 2 GB, and a long book filled the memory and then only swapped until the time limit. The renderer now stays under 500 MB, and a whole conversion of 740 chapters takes about 1.3 GB.
+- **PDF output is faster, and a long book finishes.** Calibre waits a second before it prints each file, which is skipped for books without maths or fonts of their own. It also laid out the headers of all pages as one document, and read the table of contents again for every chapter to hyphenate it. Both took minutes for a book of 700 chapters.
+- **The other formats are faster as well**, with the same output. MOBI, AZW3, PDB, RB and TCR gain the most on a long book, and PMLZ and TCR no longer take many times the time limit. TCR files are also smaller.
+
 ## [0.3.1] - 2026-12-27
 
 ### Fixed
@@ -77,7 +90,8 @@ First release.
 - Limits on concurrent conversions, conversion time and upload size.
 - A Docker image for `linux/amd64` and `linux/arm64` that ships the official Calibre build and runs as a non-root user.
 
-[Unreleased]: https://github.com/lncrawl/ebook-convert-api/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/lncrawl/ebook-convert-api/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/lncrawl/ebook-convert-api/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/lncrawl/ebook-convert-api/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lncrawl/ebook-convert-api/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lncrawl/ebook-convert-api/compare/v0.1.1...v0.2.0
