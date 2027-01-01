@@ -7,5 +7,5 @@ __pycache__
 *.egg-info
 .claude/
 *.md
-!CLAUDE.md
+!AGENTS.md
 docker-compose.yml
